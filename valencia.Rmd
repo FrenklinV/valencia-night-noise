@@ -1,0 +1,318 @@
+---
+title: "Night noise and green space in València"
+author: "Frenklin Vata"
+output:
+  rmarkdown::html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    code_download: true
+    theme: flatly
+    highlight: tango
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+<style>
+body { font-family: "Segoe UI", Helvetica, Arial, sans-serif; color: #2b2b2b; line-height: 1.65; }
+.main-container { max-width: 1050px; }
+h1.title { font-weight: 800; letter-spacing: -0.5px; color: #4a1d6e; }
+h4.author { color: #777; }
+h2 { color: #4a1d6e; border-bottom: 2px solid #e6d9f2; padding-bottom: 4px; margin-top: 2.2em; }
+img { border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+table { font-size: 0.92em; }
+.list-group-item.active, .list-group-item.active:hover, .list-group-item.active:focus {
+  background-color: #6a3d9a; border-color: #6a3d9a; }
+.summary-box { background: #f5eefb; border-left: 5px solid #6a3d9a;
+  padding: 12px 20px; border-radius: 6px; margin: 20px 0; }
+.summary-box p { margin: 6px 0; }
+</style>
+
+::: {.summary-box}
+**In short**
+
+- Barrios with more of their area in loud night noise do not clearly have less
+  green space per person.
+- A few barrios are in the noisiest quarter and the least green quarter at the
+  same time (Table 3, Figure 5).
+- The noise measure ranks València's districts in a similar way to the city's
+  own figures.
+:::
+
+## Introduction
+
+València has a noise map (made under the EU Environmental Noise Directive), a
+list of its city gardens, and a population count for each barrio
+(neighbourhood). This page puts them together to ask two simple questions:
+
+1. Do barrios with more night noise have less green space per person?
+2. Which barrios are bad on both?
+
+All the data is open data from the city. The code is hidden by default, use the
+"Code" buttons to open it, or the button at the top to download the whole file.
+
+```{r libraries}
+library(sf)
+library(dplyr)
+library(ggplot2)
+library(ggspatial)
+library(knitr)
+sf_use_s2(FALSE)
+
+dat   <- readRDS("valencia_data.rds")   # made by 01_valencia_data.R
+res   <- dat$res
+noise <- dat$noise
+green <- dat$green
+```
+
+## Data
+
+```{r data-table}
+data.frame(
+  Dataset = c("Barrios", "Population", "Night noise map", "Green spaces"),
+  Source  = c("Ajuntament de València, geoportal",
+              "Ajuntament de València, Padró municipal (1 January 2024)",
+              "Ajuntament de València, geoportal",
+              "Ajuntament de València, geoportal"),
+  Content = c(sprintf("%d barrios", nrow(res)),
+              sprintf("%s inhabitants", format(sum(res$total), big.mark = ",")),
+              sprintf("%d polygons, 6 noise levels", nrow(noise)),
+              sprintf("%d garden polygons, %.1f km2", nrow(green),
+                      sum(as.numeric(st_area(green))) / 1e6))
+) |> kable(caption = "Table 1: Datasets used")
+```
+
+The population comes from a table in the city's yearly Padró report, which only
+exists as a PDF, so I read it out of the PDF with R. The 87 barrios add up to
+the city total in the report (830,606).
+
+## Measures
+
+For each barrio I calculated:
+
+- **Night noise share:** the percentage of the barrio's area where the night
+  noise (Lnight) is at or above a level. I use two levels: 55 dB(A) or more, and
+  65 dB(A) or more. Spanish law sets 55 dB(A) at night as the target for
+  residential areas.
+- **Green space per person:** the area of city gardens in the barrio (m²)
+  divided by its population.
+
+Barrios with fewer than 3,000 people are left out of the comparisons, because
+one park is enough to make their green space per person extreme.
+
+```{r measures}
+# level codes in the night noise layer; the data file doesn't give the dB ranges,
+# these come from matching the layer's areas to the 2017 noise report (see "Limits")
+level_labels <- c("1" = "45-50 (?)", "2" = "50-55", "3" = "55-60",
+                  "4" = "60-65", "5" = "65-70", "6" = ">70")
+
+ok <- res$total >= 3000
+
+# barrios that are bad on both: top quarter for night noise, bottom quarter for green
+q_noise <- quantile(res$night55[ok], 0.75)
+q_green <- quantile(res$green_m2_per_person[ok], 0.25)
+res$bad_both <- ok & res$night55 >= q_noise & res$green_m2_per_person <= q_green
+
+# numbers for the barrios that are bad on both (1 = noisiest), used on the maps
+res$bad_n <- NA_integer_
+res$bad_n[res$bad_both] <- rank(-res$night55[res$bad_both], ties.method = "first")
+
+# lat/long copies for the maps (the maps don't use a web basemap, so they
+# render offline and don't need any key)
+res_ll   <- st_transform(res, 4326)
+noise_ll <- st_transform(noise, 4326)
+noise_ll <- noise_ll[order(noise_ll$level), ]
+noise_ll$lab <- factor(noise_ll$level,
+                       levels = as.integer(names(level_labels)),
+                       labels = level_labels)
+
+# map style: warm paper background, scale bar and north arrow
+theme_map <- theme_void() +
+  theme(plot.background = element_rect(fill = "#f7f4ee", colour = NA),
+        plot.title   = element_text(face = "bold", size = 14, colour = "#4a1d6e"),
+        plot.margin  = margin(10, 10, 10, 10),
+        legend.title = element_text(size = 9),
+        legend.text  = element_text(size = 8))
+
+map_extras <- list(
+  annotation_scale(location = "bl", width_hint = 0.25, style = "ticks"),
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.8, "cm"), width = unit(0.8, "cm"),
+                         style = north_arrow_minimal()),
+  theme_map
+)
+```
+
+## Night noise
+
+```{r map-noise, fig.width=7, fig.height=6, fig.cap="Figure 1: Night noise levels in València (Lnight, dB(A))."}
+ggplot() +
+  geom_sf(data = res_ll, fill = "#ebe6da", colour = "white", linewidth = 0.15) +
+  geom_sf(data = noise_ll, aes(fill = lab), colour = NA, alpha = 0.92) +
+  geom_sf(data = res_ll, fill = NA, colour = "#4d4d4d40", linewidth = 0.1) +
+  scale_fill_viridis_d(option = "magma", direction = -1,
+                       name = "Night noise\ndB(A)") +
+  labs(title = "Night noise in València") +
+  map_extras
+```
+
+The loudest areas follow the ring roads and the main avenues. Areas outside the
+map are below its lowest class. The thin lines are the barrio boundaries.
+
+```{r map-share, fig.width=7, fig.height=6, fig.cap="Figure 2: Share of each barrio's area with night noise at or above 55 dB(A)."}
+ggplot(res_ll) +
+  geom_sf(aes(fill = night55), colour = "white", linewidth = 0.2) +
+  scale_fill_viridis_c(option = "magma", direction = -1, name = "% of area") +
+  labs(title = "Night noise of 55 dB(A) or more, by barrio") +
+  map_extras
+```
+
+## Green space
+
+```{r map-green, fig.width=7, fig.height=6, fig.cap="Figure 3: City garden area per inhabitant in each barrio."}
+ggplot(res_ll) +
+  geom_sf(aes(fill = green_m2_per_person), colour = "white", linewidth = 0.2) +
+  scale_fill_viridis_c(option = "mako", direction = -1, trans = "sqrt",
+                       name = "m2 per\nperson") +
+  labs(title = "City garden area per person, by barrio") +
+  map_extras
+```
+
+The median barrio has about `r round(median(res$green_m2_per_person[ok]), 1)` m²
+of city garden per person. This layer only counts gardens managed by the city.
+It leaves out the Albufera, the huerta and private green.
+
+## Do noisy barrios have less green space?
+
+```{r scatter, fig.width=7, fig.height=5, fig.cap="Figure 4: Night noise share and green space per person (barrios with 3,000 people or more). The numbered barrios are the ones in Table 3."}
+plot_df <- st_drop_geometry(res)[ok, ]
+
+ggplot(plot_df, aes(night55, green_m2_per_person, size = total)) +
+  geom_point(alpha = 0.6, colour = "#6a3d9a") +
+  geom_text(data = filter(plot_df, bad_both), aes(label = bad_n),
+            size = 3.5, vjust = -1, fontface = "bold", colour = "#4a1d6e",
+            show.legend = FALSE) +
+  scale_y_log10() +
+  scale_size_continuous(range = c(1.5, 7)) +
+  labs(x = "% of barrio area with night noise of 55 dB(A) or more",
+       y = "City garden area per person (m2, log scale)",
+       size = "Population") +
+  theme_minimal() +
+  theme(panel.grid.minor = element_blank())
+```
+
+```{r correlation}
+sp <- function(x, y) {
+  t <- cor.test(x, y, method = "spearman", exact = FALSE)
+  c(rho = unname(t$estimate), p = t$p.value)
+}
+
+cors <- rbind(
+  sp(res$night55[ok], res$green_m2_per_person[ok]),
+  sp(res$night65[ok], res$green_m2_per_person[ok])
+)
+cors <- data.frame(
+  Measure   = c("Night noise of 55 dB(A) or more", "Night noise of 65 dB(A) or more"),
+  Barrios   = sum(ok),
+  rho       = round(cors[, "rho"], 2),
+  p_value   = round(cors[, "p"], 3)
+)
+kable(cors, caption = "Table 2: Spearman correlation with green space per person")
+```
+
+Barrios with more of their area in loud night noise do not clearly have less
+green space per person. The correlation is `r cors$rho[1]` for 55 dB(A) or more
+(p = `r cors$p_value[1]`) and `r cors$rho[2]` for 65 dB(A) or more
+(p = `r cors$p_value[2]`). Neither is significant, so I read this as no clear
+relationship, not as a result in either direction.
+
+## Barrios that are bad on both
+
+These barrios are in the top quarter for night noise (`r round(q_noise)`% of the
+area at 55 dB(A) or more) and the bottom quarter for green space (at most
+`r round(q_green, 1)` m² per person), among barrios with 3,000 people or more.
+
+```{r bad-both-table}
+st_drop_geometry(res) |>
+  filter(bad_both) |>
+  arrange(bad_n) |>
+  transmute(`#` = bad_n, Barrio = nombre, Population = total,
+            `% area at night >= 55 dB(A)` = night55,
+            `Green m2 per person` = green_m2_per_person) |>
+  kable(caption = "Table 3: Noisy barrios with little green space")
+```
+
+```{r map-bad, fig.width=7, fig.height=6, fig.cap="Figure 5: Barrios that are in the noisiest quarter and the least green quarter."}
+ggplot() +
+  geom_sf(data = res_ll, fill = "#ebe6da", colour = "white", linewidth = 0.2) +
+  geom_sf(data = filter(res_ll, bad_both), fill = "#d6336c", alpha = 0.75,
+          colour = "#7d1239", linewidth = 0.4) +
+  geom_sf_text(data = filter(res_ll, bad_both), aes(label = bad_n),
+               size = 3.5, fontface = "bold", colour = "white") +
+  labs(title = "Noisy at night and short of green space",
+       caption = "Numbers match the first column of Table 3") +
+  map_extras
+```
+
+## Checking the noise measure against the city's own figures
+
+The city's 2017 noise report gives the percentage of residents above 55 dB(A)
+at night for each of the 19 districts. My measure is a share of **area**, not
+of people, so the numbers can't match, but the ranking of districts should.
+
+```{r validation}
+official <- c(19.06, 38.92, 37.34, 32.45, 32.91, 36.21, 33.18, 26.61, 21.26,
+              29.35, 17.57, 21.81, 26.42, 23.10, 23.53, 19.16, 6.15, 3.60, 4.95)
+dist_names <- c("Ciutat Vella", "L'Eixample", "Extramurs", "Campanar", "La Saïdia",
+                "El Pla del Real", "L'Olivereta", "Patraix", "Jesús", "Quatre Carreres",
+                "Poblats Marítims", "Camins al Grau", "Algirós", "Benimaclet",
+                "Rascanya", "Benicalap", "Pobles del Nord", "Pobles de l'Oest",
+                "Pobles del Sud")
+
+dist <- st_drop_geometry(res) |>
+  mutate(district = as.integer(sub("\\..*", "", key))) |>
+  group_by(district) |>
+  summarise(mine = round(weighted.mean(night55, total), 1), .groups = "drop") |>
+  arrange(district)
+
+dist$District <- dist_names
+dist$official <- official
+rho_d <- cor.test(dist$mine, dist$official, method = "spearman", exact = FALSE)
+
+kable(dist[, c("District", "mine", "official")],
+      col.names = c("District", "Mine: % of area at night >= 55 dB(A)",
+                    "Official: % of residents above 55 dB(A) at night"),
+      caption = "Table 4: My measure and the city's 2017 figures, by district")
+```
+
+The two rank the districts in a similar way (Spearman rho = `r round(rho_d$estimate, 2)`,
+p = `r signif(rho_d$p.value, 2)`). My values are higher in almost every district,
+which is expected because they measure area and not people. The biggest gaps are
+in the outer villages, where a road or rail corridor crosses a lot of land with
+few residents.
+
+## Limits
+
+- **Noise levels are matched, not documented.** The data file gives levels 1 to
+  6 without dB ranges. I matched them to the classes in the city's 2017 noise
+  report by comparing areas: levels 2 to 6 fit 50-55, 55-60, 60-65, 65-70 and
+  over 70 dB(A), each about 10 to 25% larger than in 2017. Level 1 has no match
+  and is probably a 45-50 class. The matching is likely but not confirmed.
+- **Area, not people.** The noise measure is the share of the barrio's area, not
+  the number of residents exposed. The population layer in the geoportal has no
+  population numbers, so I couldn't assign people to noise levels.
+- **Years.** The population is from January 2024. I haven't confirmed the year
+  of the noise map version in the geoportal.
+- **Green space is partial.** Only city gardens are counted.
+- **What the map covers.** It models road traffic, rail and industry. It doesn't
+  include bars or other nightlife noise.
+- **Barrios are big and neighbours.** With 87 units, averages hide differences
+  inside a barrio, and neighbouring barrios are alike, so the p-values are
+  probably a bit too optimistic. The census sections (about 590) would give
+  more detail.
+
+## About
+
+Data: Ajuntament de València open data (geoportal and Padró municipal).

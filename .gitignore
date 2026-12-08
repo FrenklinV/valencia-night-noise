@@ -1,0 +1,9 @@
+.Rhistory
+.Rproj.user
+valencia_raw.rds
+valencia_data.rds
+noise_night.gpkg
+noise_night.gpkg.aux.xml
+padron2024.pdf
+rosm.cache/
+valencia.html
