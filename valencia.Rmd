@@ -315,4 +315,7 @@ few residents.
 
 ## About
 
-Data: Ajuntament de València open data (geoportal and Padró municipal).
+Fuente de datos: Ajuntament de València - Dades Obertes (CC BY 4.0). The noise
+map, green spaces and barrio boundaries come from the geoportal, and the
+population from the Padró municipal report. Data obtained in December 2026. The
+values shown were processed and combined by me.
