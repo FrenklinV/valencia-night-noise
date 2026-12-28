@@ -69,8 +69,8 @@ If the city moves its layers, the download step may fail with a "cannot open" er
 
 ## Credits
 
-Data: Ajuntament de València open data (geoportal and Padró municipal). Check the terms of each dataset on the city's open data pages before reusing it.
+Fuente de datos: Ajuntament de València - Dades Obertes (CC BY 4.0). The noise map, green spaces and barrio boundaries come from the geoportal, and the population from the Padró municipal report. Data obtained in December 2026. The values shown were processed and combined by me.
 
 ## Author
 
-Frenklin Vata
+Frenklin Vata, MSc student in Geospatial Technologies
